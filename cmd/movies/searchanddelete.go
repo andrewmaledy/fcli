@@ -12,6 +12,9 @@ var searchAndDeleteCmd = &cobra.Command{
 	Short: "Search and delete movies",
 	Long:  `Search for movies based on criteria and delete them from the database.`,
 	Run: func(cmd *cobra.Command, args []string) {
+		if !cmd.Flags().Changed("limit") {
+			limit = 0
+		}
 		movies.HandleSearchAndDelete(radarrAPIKey, overseerAPIKey, limit, skip)
 	},
 }

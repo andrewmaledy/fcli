@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -15,8 +16,12 @@ type SonarrClient struct {
 }
 
 func NewSonarrClient(baseURL, apiKey string) *SonarrClient {
+	base := strings.TrimRight(baseURL, "/")
+	if !strings.HasSuffix(base, "/api/v3") {
+		base += "/api/v3"
+	}
 	return &SonarrClient{
-		baseURL:    baseURL,
+		baseURL:    base,
 		apiKey:     apiKey,
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}

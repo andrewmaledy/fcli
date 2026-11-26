@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,8 +19,12 @@ type OverseerClient struct {
 }
 
 func NewOverseerClient(baseURL string, apiKey string) *OverseerClient {
+	base := strings.TrimRight(baseURL, "/")
+	if !strings.HasSuffix(base, "/api/v1") {
+		base += "/api/v1"
+	}
 	return &OverseerClient{
-		BaseURL: baseURL,
+		BaseURL: base,
 		APIKey:  apiKey,
 		Client:  &http.Client{Timeout: 30 * time.Second},
 	}

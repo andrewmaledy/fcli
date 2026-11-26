@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -16,8 +17,12 @@ type RadarrClient struct {
 
 // NewRadarrClient creates a new instance of RadarrClient with the given base URL and API key.
 func NewRadarrClient(baseURL, apiKey string) *RadarrClient {
+	base := strings.TrimRight(baseURL, "/")
+	if !strings.HasSuffix(base, "/api/v3") {
+		base += "/api/v3"
+	}
 	return &RadarrClient{
-		BaseURL:    baseURL,
+		BaseURL:    base,
 		APIKey:     apiKey,
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 	}

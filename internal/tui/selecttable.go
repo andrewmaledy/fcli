@@ -49,6 +49,10 @@ type SelectTableModel struct {
 	expandedParent int // index into items[], or -1
 	scrollOffset   int
 
+	// Filter
+	filter    string
+	filtering bool
+
 	// Selection: keys are "i" for parent, "i.c" for child
 	selections map[string]bool
 
@@ -86,14 +90,16 @@ func NewSelectTableModel(title string, columns []ColumnDef, fetchFn FetchItemsFu
 	}
 }
 
+func (m SelectTableModel) fetchCmd() tea.Cmd {
+	fetchFn := m.fetchFn
+	return func() tea.Msg {
+		items, err := fetchFn()
+		return fetchDoneMsg{items: items, err: err}
+	}
+}
+
 func (m SelectTableModel) Init() tea.Cmd {
-	return tea.Batch(
-		m.spinner.Tick,
-		func() tea.Msg {
-			items, err := m.fetchFn()
-			return fetchDoneMsg{items: items, err: err}
-		},
-	)
+	return tea.Batch(m.spinner.Tick, m.fetchCmd())
 }
 
 func (m SelectTableModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -118,7 +124,11 @@ func (m SelectTableModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.items = msg.items
 		m.cursor = 0
+		m.scrollOffset = 0
 		m.expandedParent = -1
+		m.filter = ""
+		m.filtering = false
+		m.selections = make(map[string]bool)
 		m.visibleRows = m.buildVisibleRows()
 		m.state = StateTable
 		return m, nil
@@ -138,7 +148,17 @@ func (m SelectTableModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch m.state {
 		case StateTable:
+			if m.filtering {
+				if msg.Type == tea.KeyCtrlC {
+					m.quitting = true
+					return m, tea.Quit
+				}
+				return m.updateFilterInput(msg), nil
+			}
 			switch msg.String() {
+			case "/":
+				m.filtering = true
+				return m, nil
 			case "up", "k":
 				if m.cursor > 0 {
 					m.cursor--
@@ -174,7 +194,14 @@ func (m SelectTableModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 				return m, nil
-			case "q", "esc", "ctrl+c":
+			case "esc":
+				if m.filter != "" {
+					m.setFilter("")
+					return m, nil
+				}
+				m.quitting = true
+				return m, tea.Quit
+			case "q", "ctrl+c":
 				m.quitting = true
 				return m, tea.Quit
 			}
@@ -201,7 +228,17 @@ func (m SelectTableModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 
-		case StateResults, StateError:
+		case StateResults:
+			switch msg.String() {
+			case "enter", "esc":
+				m.state = StateLoading
+				return m, tea.Batch(m.spinner.Tick, m.fetchCmd())
+			case "q", "ctrl+c":
+				m.quitting = true
+				return m, tea.Quit
+			}
+
+		case StateError:
 			switch msg.String() {
 			case "q", "enter", "esc", "ctrl+c":
 				m.quitting = true
@@ -241,9 +278,52 @@ func (m SelectTableModel) View() string {
 
 // --- Visible Row Management ---
 
+func (m SelectTableModel) updateFilterInput(msg tea.KeyMsg) SelectTableModel {
+	switch msg.Type {
+	case tea.KeyEnter:
+		m.filtering = false
+	case tea.KeyEsc:
+		m.filtering = false
+		m.setFilter("")
+	case tea.KeyBackspace:
+		if r := []rune(m.filter); len(r) > 0 {
+			m.setFilter(string(r[:len(r)-1]))
+		}
+	case tea.KeySpace:
+		m.setFilter(m.filter + " ")
+	case tea.KeyRunes:
+		m.setFilter(m.filter + string(msg.Runes))
+	}
+	return m
+}
+
+func (m *SelectTableModel) setFilter(filter string) {
+	m.filter = filter
+	m.expandedParent = -1
+	m.cursor = 0
+	m.scrollOffset = 0
+	m.visibleRows = m.buildVisibleRows()
+}
+
+func (m SelectTableModel) matchesFilter(item ListItem) bool {
+	if m.filter == "" {
+		return true
+	}
+	haystack := strings.ToLower(strings.Join(item.Columns, " "))
+	for _, term := range strings.Fields(strings.ToLower(m.filter)) {
+		if !strings.Contains(haystack, term) {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *SelectTableModel) buildVisibleRows() []visibleRow {
 	var rows []visibleRow
 	for i, item := range m.items {
+		if !m.matchesFilter(item) {
+			continue
+		}
 		rows = append(rows, visibleRow{itemIdx: i, childIdx: -1})
 		if i == m.expandedParent && len(item.Children) > 0 {
 			for c := range item.Children {
@@ -445,7 +525,18 @@ func (m SelectTableModel) renderTableView() string {
 	if selCount > 0 {
 		selInfo = "  " + WarningStyle.Render(fmt.Sprintf("%d selected", selCount))
 	}
-	help := DimStyle.Render("  [space] toggle  [\u2192] expand  [\u2190] collapse  [enter] confirm  [q] quit")
+	help := DimStyle.Render("  [/] search  [space] toggle  [\u2192] expand  [\u2190] collapse  [enter] confirm  [q] quit")
+
+	filterLine := ""
+	switch {
+	case m.filtering:
+		filterLine = "  " + WarningStyle.Render("Search: "+m.filter+"\u2588") + DimStyle.Render("  [enter] apply  [esc] clear")
+	case m.filter != "":
+		filterLine = "  " + WarningStyle.Render(fmt.Sprintf("Filter: %q (%d matches)", m.filter, len(m.visibleRows))) + DimStyle.Render("  [esc] clear")
+	}
+	if filterLine != "" {
+		help = filterLine + "\n" + help
+	}
 
 	return fmt.Sprintf("\n%s%s\n\n%s\n\n%s\n", header, selInfo, content, help)
 }
@@ -704,6 +795,6 @@ func (m SelectTableModel) renderResultsView() string {
 	for _, result := range m.results {
 		body += fmt.Sprintf("  %s\n", result)
 	}
-	help := DimStyle.Render("  Press [enter] or [q] to exit")
+	help := DimStyle.Render("  Press [enter] to return to the list, [q] to quit")
 	return fmt.Sprintf("\n%s\n\n%s\n%s\n", header, body, help)
 }

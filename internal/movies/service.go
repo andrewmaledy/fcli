@@ -82,10 +82,15 @@ func movieColumns() []tui.ColumnDef {
 		{Title: "TMDB", Width: 6},
 		{Title: "RT", Width: 5},
 		{Title: "Size", Width: 10},
+		{Title: "Requested By", Width: 16},
 	}
 }
 
-func movieToListItem(movie radarr.Movie) tui.ListItem {
+func movieToListItem(movie radarr.Movie, requestedBy string) tui.ListItem {
+	if requestedBy == "" {
+		requestedBy = "-"
+	}
+
 	columns := []string{
 		tui.TruncateString(movie.Title, 28),
 		fmt.Sprintf("%d", movie.Year),
@@ -95,6 +100,7 @@ func movieToListItem(movie radarr.Movie) tui.ListItem {
 		tui.FormatRating(movie.Ratings.TMDB.Value, "tmdb"),
 		tui.FormatRating(movie.Ratings.RottenTomatoes.Value, "rt"),
 		tui.FormatSizeGB(movie.Statistics.SizeOnDisk),
+		requestedBy,
 	}
 
 	label := fmt.Sprintf("%s (%s)", movie.Title, tui.FormatSizeGB(movie.Statistics.SizeOnDisk))
@@ -106,6 +112,7 @@ func movieToListItem(movie radarr.Movie) tui.ListItem {
 		{Key: "Studio", Value: movie.Studio},
 		{Key: "Certification", Value: movie.Certification},
 		{Key: "Genres", Value: strings.Join(movie.Genres, ", ")},
+		{Key: "Requested By", Value: requestedBy},
 	}
 
 	if movie.HasFile {
@@ -183,15 +190,21 @@ func HandleSearchAndDelete(radarrAPIKey string, overseerAPIKey string, limit int
 			return movies[i].SizeOnDisk > movies[j].SizeOnDisk
 		})
 
-		end := skip + limit
-		if end > len(movies) {
-			end = len(movies)
+		start := min(skip, len(movies))
+		end := len(movies)
+		if limit > 0 {
+			end = min(start+limit, end)
 		}
-		movieData = movies[skip:end]
+		movieData = movies[start:end]
+
+		var requesters map[int]string
+		if requests, err := overseerClient.GetRequests(); err == nil {
+			requesters = overseer.RequesterNames(requests, "movie", func(m overseer.RequestMedia) int { return m.TmdbId })
+		}
 
 		var items []tui.ListItem
 		for _, m := range movieData {
-			items = append(items, movieToListItem(m))
+			items = append(items, movieToListItem(m, requesters[m.TMDBID]))
 		}
 		return items, nil
 	}

@@ -78,10 +78,14 @@ func seriesColumns() []tui.ColumnDef {
 		{Title: "Genres", Width: 20},
 		{Title: "Rating", Width: 8},
 		{Title: "Size", Width: 10},
+		{Title: "Requested By", Width: 16},
 	}
 }
 
-func seriesToListItem(s sonarr.Series) tui.ListItem {
+func seriesToListItem(s sonarr.Series, requestedBy string) tui.ListItem {
+	if requestedBy == "" {
+		requestedBy = "-"
+	}
 	seasons := filterSeasons(s.Seasons)
 
 	columns := []string{
@@ -92,6 +96,7 @@ func seriesToListItem(s sonarr.Series) tui.ListItem {
 		tui.FormatGenres(s.Genres, 18),
 		tui.FormatRating(s.Ratings.Value, ""),
 		tui.FormatSizeGB(s.Statistics.SizeOnDisk),
+		requestedBy,
 	}
 
 	label := fmt.Sprintf("%s (%s)", s.Title, tui.FormatSizeGB(s.Statistics.SizeOnDisk))
@@ -103,6 +108,7 @@ func seriesToListItem(s sonarr.Series) tui.ListItem {
 		{Key: "Status", Value: s.Status},
 		{Key: "Runtime", Value: fmt.Sprintf("%d min", s.Runtime)},
 		{Key: "Genres", Value: strings.Join(s.Genres, ", ")},
+		{Key: "Requested By", Value: requestedBy},
 	}
 
 	ratingStr := tui.FormatRating(s.Ratings.Value, "")
@@ -213,15 +219,20 @@ func HandleSearchAndDeleteSeries(sonarrAPIKey string, overseerAPIKey string, lim
 			return allSeries[i].Statistics.SizeOnDisk > allSeries[j].Statistics.SizeOnDisk
 		})
 
-		end := limit
-		if end > len(allSeries) {
-			end = len(allSeries)
+		end := len(allSeries)
+		if limit > 0 {
+			end = min(limit, end)
 		}
 		seriesData = allSeries[:end]
 
+		var requesters map[int]string
+		if requests, err := overseerClient.GetRequests(); err == nil {
+			requesters = overseer.RequesterNames(requests, "tv", func(m overseer.RequestMedia) int { return m.TvdbId })
+		}
+
 		var items []tui.ListItem
 		for _, s := range seriesData {
-			items = append(items, seriesToListItem(s))
+			items = append(items, seriesToListItem(s, requesters[s.TvdbID]))
 		}
 		return items, nil
 	}
